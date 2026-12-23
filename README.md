@@ -1,5 +1,7 @@
 # Stock Market Tracker & Predictor 📈
 
+[![CI](https://github.com/ku3h/stock-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/ku3h/stock-tracker/actions/workflows/ci.yml)
+
 A REST API backend that tracks real-time stock prices, predicts the next 7 days of closing prices using Machine Learning, and analyzes news sentiment to factor market mood into predictions.
 
 ## Tech Stack

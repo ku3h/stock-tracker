@@ -128,15 +128,15 @@ def compare_stocks():
     ticker1 = ticker1.upper()
     ticker2 = ticker2.upper()
     
-    # Get company names for both tickers
-    comapany1 = TICKER_INFO.get(ticker1, {}.get("company", ticker1))
-    comapany2 = TICKER_INFO.get(ticker2, {}.get("company", ticker2))
+    # Get company names for both tickers (an unlisted ticker is searched by its symbol)
+    company1 = TICKER_INFO.get(ticker1, {}).get("company", ticker1)
+    company2 = TICKER_INFO.get(ticker2, {}).get("company", ticker2)
 
     # Fetch data for both stocks
-    summary1 = get_stock_summary(ticker1, comapany1)
-    summary2 = get_stock_summary(ticker2, comapany2)
+    summary1 = get_stock_summary(ticker1, company1)
+    summary2 = get_stock_summary(ticker2, company2)
 
-    #
+    # Stop if either ticker had no data
     if summary1 is None:
         return jsonify({"error": f"Could not find data for ticker: {ticker1}"}), 404
     if summary2 is None:

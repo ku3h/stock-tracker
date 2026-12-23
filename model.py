@@ -109,8 +109,9 @@ def predict_price(df, sentiment_score = 0.0):
     model.fit(X, y)
 
     # Predict the next 7 days of closing prices beyond the last day in the dataset
+    # (The future days go in as a table with the same column name the model was trained on.)
     last_day = df["Day"].max()
-    future_days = np.arange(last_day + 1, last_day + 8).reshape(-1, 1)
+    future_days = pd.DataFrame({"Day": np.arange(last_day + 1, last_day + 8)})
     predicted_prices = model.predict(future_days)
 
     # Apply a small sentiment adjustment to the predicted prices

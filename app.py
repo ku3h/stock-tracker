@@ -169,6 +169,7 @@ def get_supported_tickers():
         "tip": "You can also try any valid stock ticker which is not listed here!"
     })
 
-# Start the Flask server in debug mode
+# Start the Flask server. Debug mode (auto-reload and the in-browser debugger) only when asked for with
+# FLASK_DEBUG=1, because the debugger lets anyone who can reach the page run code on this machine.
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1")

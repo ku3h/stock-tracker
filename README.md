@@ -22,12 +22,18 @@ A REST API backend that tracks real-time stock prices, predicts the next 7 days 
 1. Clone the repo
 2. Create a virtual environment: `python3 -m venv venv`
 3. Activate it: `source venv/bin/activate`
-4. Install dependencies: `pip install flask yfinance pandas scikit-learn matplotlib python-dotenv newsapi-python textblob`
+4. Install dependencies (Python 3.11 or newer): `pip install -r requirements.txt`
 5. Add your API keys to a `.env` file:
 ```
 NEWS_API_KEY=your_newsapi_key_here
 ```
-6. Run: `python3 app.py`
+6. Run: `python3 app.py` (add `FLASK_DEBUG=1` in front for auto-reload while developing)
+
+## Tests
+The tests swap out Yahoo Finance and NewsAPI, so they run without the network or an API key:
+```
+python3 -m unittest discover -s tests
+```
 
 ## Endpoints
 | Method | Endpoint | Description |

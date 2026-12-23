@@ -48,7 +48,6 @@ TICKER_INFO = {
     "CVX":   {"company": "Chevron",             "description": "Chevron Corp. — one of the world's largest oil and gas companies"},
     "V":     {"company": "Visa",                "description": "Visa Inc. — global payments network used by billions"},
     "VZ":    {"company": "Verizon",             "description": "Verizon Communications — major US telecom and wireless provider"},
-    "WBA":   {"company": "Walgreens",           "description": "Walgreens Boots Alliance — pharmacy and health retail chain"},
     "WMT":   {"company": "Walmart",             "description": "Walmart Inc. — world's largest retailer"},
     "WFC":   {"company": "Wells Fargo",         "description": "Wells Fargo & Co. — one of the largest US banks"},
 }

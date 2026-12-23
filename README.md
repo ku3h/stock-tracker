@@ -18,6 +18,32 @@ A REST API backend that tracks real-time stock prices, predicts the next 7 days 
 4. Adjusts price predictions based on news sentiment
 5. Returns everything as clean JSON
 
+## How good is the prediction?
+I tested it. `backtest.py` replays five years of real prices: every week, it gives the model the six months of
+closes before that day, lets it predict the next 7 trading days, and checks what really happened. Two simple
+baselines take the same test: assuming the price doesn't change, and moving it by its average daily change.
+
+The 37 tickers with data, December 2021 to December 2026, 8,325 predictions each:
+
+| | Day-1 error | Day-7 error | Up/down call right |
+|---|---|---|---|
+| Trend line (this app) | 8.4% | 10.1% | 49% |
+| No change | 1.8% | 5.1% | – |
+| Average move | 1.8% | 5.3% | 51% |
+| Always "up" | | | 52% |
+
+Errors are the average distance from the real closing price. The trend line misses the next day's close by about
+four and a half times as much as assuming nothing changes, and by about twice as much a week out: it runs through
+the middle of six months of prices instead of starting from today's. Its up/down call is right less often than
+always saying "up". The news adjustment isn't tested, because NewsAPI's free plan only goes back a month.
+
+```
+python3 backtest.py                       # every listed ticker, five years
+python3 backtest.py AAPL TSLA --by-ticker # chosen tickers, each scored on its own
+```
+
+Prices are cached in `.cache/`; `--refresh` downloads them again.
+
 ## How to Run
 1. Clone the repo
 2. Create a virtual environment: `python3 -m venv venv`

@@ -4,7 +4,9 @@ import numpy as np
 from sklearn.linear_model import LinearRegression
 from newsapi import NewsApiClient
 from textblob import TextBlob
+import math
 import os
+from statistics import NormalDist
 from dotenv import load_dotenv
 
 # Load our API KEYS from the .env file
@@ -122,7 +124,55 @@ def predict_price(df, sentiment_score = 0.0):
     predicted_prices = [round(p * sentiment_multiplier, 2) for p in predicted_prices]
 
     return predicted_prices
-    
+
+
+# How much each day counts compared with the day after it when measuring a stock's recent swings. 0.94 is the
+# standard value from J.P. Morgan's RiskMetrics (1996); it wasn't tuned on this app's data.
+SWING_MEMORY = 0.94
+
+
+def daily_volatility(closes, memory=SWING_MEMORY):
+    """
+    How far the price typically moves in a day: the root mean square of the daily log returns, so 0.02 means
+    about 2%. Recent days count more: each day counts `memory` times as much as the day after it, so a calm
+    stock that turns wild shows it within days. memory=1 counts every day the same.
+    Returns None if there are fewer than two usable prices.
+    """
+    closes = np.asarray(closes, dtype=float)
+    closes = closes[np.isfinite(closes) & (closes > 0)]
+    if len(closes) < 2:
+        return None
+    returns = np.diff(np.log(closes))
+    weights = memory ** np.arange(len(returns))[::-1]  # the newest return counts 1, the one before it `memory`, ...
+    return float(np.sqrt(np.sum(weights * returns ** 2) / np.sum(weights)))
+
+
+def range_around(last, volatility, coverage=0.80, days=7):
+    """
+    Low and high prices for each of the next `days` closes, centred on the last close. If daily moves are
+    independent and bell-shaped, the real close lands inside `coverage` of the time; the range grows with the
+    square root of the days ahead, the way independent daily moves add up.
+    """
+    z = NormalDist().inv_cdf(0.5 + coverage / 2)  # 1.28 for an 80% range
+    spreads = [z * volatility * math.sqrt(day) for day in range(1, days + 1)]
+    return [round(last * math.exp(-s), 2) for s in spreads], [round(last * math.exp(s), 2) for s in spreads]
+
+
+def predict_range(df, coverage=0.80, days=7):
+    """
+    A price range for each of the next 7 closes that should hold the real close 80% of the time.
+    Which way a stock moves next is close to a coin flip (backtest.py measures it), but how far it tends to move
+    is much steadier, so the range starts from the last close and is as wide as the stock's recent swings.
+    Returns None if there are fewer than two prices.
+    """
+    closes = df["Close"].to_numpy(dtype=float)
+    closes = closes[np.isfinite(closes) & (closes > 0)]
+    volatility = daily_volatility(closes)
+    if volatility is None:
+        return None
+    low, high = range_around(float(closes[-1]), volatility, coverage, days)
+    return {"coverage": coverage, "daily_volatility_pct": round(100 * volatility, 2), "low": low, "high": high}
+
 
 def get_stock_summary(ticker, company_name):
     """
@@ -142,7 +192,10 @@ def get_stock_summary(ticker, company_name):
     # Step 3: Predict future prices using both price history and sentiment
     predictions = predict_price(df, news_data["sentiment_score"])
 
-    # Step 4: Build the full summary response
+    # Step 4: A price range for each of the next 7 closes, from how much the stock has been swinging lately
+    price_range = predict_range(df)
+
+    # Step 5: Build the full summary response
     summary = {
         "ticker": ticker.upper(),
         "current_price": float(df["Close"].iloc[-1]),
@@ -150,6 +203,9 @@ def get_stock_summary(ticker, company_name):
         "high_price": float(df["High"].iloc[-1].round(2)),
         "low_price": float(df["Low"].iloc[-1].round(2)),
         "7_day_predictions": predictions,
+
+        # Low and high price for each of the next 7 closes: the real close should land inside 80% of the time
+        "7_day_range": price_range,
 
         # Trend is Up if the last predicted price is higher than today's closing price
         "predicted_trend": "UP" if predictions[-1] > float(df["Close"].iloc[-1]) else "DOWN",

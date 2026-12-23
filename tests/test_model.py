@@ -1,4 +1,5 @@
 """Tests for the prediction and sentiment code, with Yahoo Finance and NewsAPI swapped out."""
+import math
 import os
 import sys
 import unittest
@@ -19,6 +20,11 @@ def prices(closes):
     days = pd.bdate_range("2026-01-02", periods=len(closes))
     return pd.DataFrame({"Open": closes - 1, "High": closes + 2, "Low": closes - 2, "Close": closes,
                          "Volume": 1000}, index=days)
+
+
+def from_returns(returns, start=100.0):
+    """Closing prices that make exactly these daily log returns."""
+    return start * np.exp(np.concatenate([[0.0], np.cumsum(returns)]))
 
 
 class StockData(unittest.TestCase):
@@ -46,6 +52,57 @@ class PredictPrice(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             model.predict_price(prices(np.linspace(50, 60, 40)))
+
+
+class DailyVolatility(unittest.TestCase):
+    def test_steady_growth_moves_the_same_amount_every_day(self):
+        self.assertAlmostEqual(model.daily_volatility(100 * 1.01 ** np.arange(50)), math.log(1.01))
+
+    def test_recent_days_count_more(self):
+        calm, wild = [0.005, -0.005] * 50, [0.03, -0.03] * 5
+        calm_then_wild, wild_then_calm = from_returns(calm + wild), from_returns(wild + calm)
+        self.assertGreater(model.daily_volatility(calm_then_wild), model.daily_volatility(calm_then_wild, memory=1))
+        self.assertLess(model.daily_volatility(wild_then_calm), model.daily_volatility(wild_then_calm, memory=1))
+
+    def test_memory_of_one_counts_every_day_the_same(self):
+        returns = np.array([0.01, -0.02, 0.03, 0.0, -0.01])
+        self.assertAlmostEqual(model.daily_volatility(from_returns(returns), memory=1),
+                               math.sqrt(np.mean(returns ** 2)))
+
+    def test_needs_two_usable_prices(self):
+        self.assertIsNone(model.daily_volatility([]))
+        self.assertIsNone(model.daily_volatility([100.0, float("nan"), 0.0]))
+        self.assertAlmostEqual(model.daily_volatility([100.0, float("nan"), 0.0, 101.0]), math.log(1.01))
+
+
+class PredictRange(unittest.TestCase):
+    def test_range_is_as_wide_as_the_daily_swings(self):
+        # Up 1%, down 1%, in turn, ending at 100. The typical day moves 1%, so the next close's 80% range is
+        # 100 times e to the power of plus or minus 1.28%, and a week out it's the square root of 7 times as wide.
+        result = model.predict_range(prices(from_returns([0.01, -0.01] * 30)))
+        self.assertEqual(result["coverage"], 0.8)
+        self.assertEqual(result["daily_volatility_pct"], 1.0)
+        self.assertEqual((result["low"][0], result["high"][0]), (98.73, 101.29))
+        self.assertEqual((result["low"][6], result["high"][6]), (96.67, 103.45))
+
+    def test_widens_every_day(self):
+        result = model.predict_range(prices(from_returns([0.02, -0.01, 0.005, -0.015] * 20)))
+        self.assertEqual(len(result["low"]), 7)
+        self.assertEqual(result["low"], sorted(result["low"], reverse=True))
+        self.assertEqual(result["high"], sorted(result["high"]))
+
+    def test_more_certainty_needs_a_wider_range(self):
+        df = prices(from_returns([0.01, -0.01] * 30))
+        usual, sure = model.predict_range(df), model.predict_range(df, coverage=0.95)
+        self.assertLess(sure["low"][0], usual["low"][0])
+        self.assertGreater(sure["high"][0], usual["high"][0])
+
+    def test_a_flat_price_has_no_range(self):
+        result = model.predict_range(prices(np.full(30, 50.0)))
+        self.assertEqual((result["low"], result["high"]), ([50.0] * 7, [50.0] * 7))
+
+    def test_needs_two_prices(self):
+        self.assertIsNone(model.predict_range(prices([100.0])))
 
 
 class NewsSentiment(unittest.TestCase):
@@ -86,6 +143,10 @@ class StockSummary(unittest.TestCase):
         self.assertEqual(summary["ticker"], "AAPL")
         self.assertEqual(summary["current_price"], 129.5)
         self.assertEqual(summary["7_day_predictions"][0], 130.0)
+        price_range = summary["7_day_range"]
+        self.assertEqual((len(price_range["low"]), len(price_range["high"])), (7, 7))
+        self.assertLess(price_range["low"][0], 129.5)
+        self.assertGreater(price_range["high"][0], 129.5)
         self.assertEqual(summary["predicted_trend"], "UP")
         self.assertEqual(len(summary["historical_closes"]), 30)
         self.assertEqual(summary["recent_headlines"], ["Apple headline"])

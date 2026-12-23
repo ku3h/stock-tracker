@@ -1,4 +1,6 @@
 """Tests for the backtest, on made-up price series where the right answers are known."""
+import contextlib
+import io
 import math
 import os
 import sys
@@ -19,8 +21,17 @@ def series(values):
     return pd.Series(np.asarray(values, dtype=float), index=pd.bdate_range("2022-01-03", periods=len(values)))
 
 
+def from_returns(returns, start=100.0):
+    """Closing prices that make exactly these daily log returns."""
+    return start * np.exp(np.concatenate([[0.0], np.cumsum(returns)]))
+
+
 def forecast(model, last, predicted, actual, ticker="X", date="2024-01-02"):
     return Forecast(ticker, pd.Timestamp(date), model, last, predicted, actual)
+
+
+def range_forecast(low, high, actual, model="R", date="2024-01-02"):
+    return backtest.RangeForecast("X", pd.Timestamp(date), model, 100.0, low, high, actual)
 
 
 class Replay(unittest.TestCase):
@@ -87,6 +98,87 @@ class Scoring(unittest.TestCase):
                                pd.Timestamp("2022-01-03"), pd.Timestamp("2022-08-01"), 5)
         for name in list(backtest.MODELS) + ["Always up"]:
             self.assertIn(name, text)
+
+
+class Ranges(unittest.TestCase):
+    def test_ranges_never_see_the_future(self):
+        # Flat at 100, so no swings, then a jump to 200 the day after the first range is made.
+        closes = series([100.0] * WINDOW + [200.0] * HORIZON)
+        [first] = backtest.replay_ranges("X", closes, ranges={"Recent": backtest.recent_swings})
+        self.assertEqual(first.date, closes.index[WINDOW - 1])
+        self.assertEqual((first.last, first.low, first.high), (100.0, [100.0] * HORIZON, [100.0] * HORIZON))
+        self.assertEqual(first.actual, [200.0] * HORIZON)
+
+    def test_runs_every_range_from_each_date(self):
+        found = backtest.replay_ranges("X", series(np.linspace(10, 20, WINDOW + HORIZON)))
+        self.assertEqual([f.model for f in found], list(backtest.RANGES))
+
+    def test_recent_swings_notice_a_wild_week_sooner(self):
+        window = from_returns([0.005, -0.005] * 60 + [0.03, -0.03, 0.03, -0.03, 0.03])  # calm, then five wild days
+        self.assertEqual(len(window), WINDOW)
+        recent_low, recent_high = backtest.recent_swings(window)
+        even_low, even_high = backtest.even_swings(window)
+        self.assertLess(recent_low[0], even_low[0])
+        self.assertGreater(recent_high[0], even_high[0])
+
+
+class RangeScoring(unittest.TestCase):
+    def test_counts_how_often_the_range_held(self):
+        low, high = [95.0] * HORIZON, [105.0] * HORIZON
+        [s] = backtest.score_ranges([
+            range_forecast(low, high, [100.0] * HORIZON),  # inside on both days
+            range_forecast(low, high, [100.0] * 6 + [107.0]),  # inside on day 1, 2 above on day 7
+            range_forecast(low, high, [90.0] * HORIZON),  # 5 below on both days
+            range_forecast(low, high, [105.0] * HORIZON),  # on the edge counts as inside
+        ])
+        self.assertEqual(s.forecasts, 4)
+        self.assertAlmostEqual(s.day1_inside, 0.75)
+        self.assertAlmostEqual(s.day7_inside, 0.5)
+        self.assertAlmostEqual(s.day7_above, 0.25)
+        self.assertAlmostEqual(s.day7_below, 0.25)
+        self.assertAlmostEqual(s.day7_width, 5.0)
+        self.assertAlmostEqual(s.day7_score, (10 + 30 + 60 + 10) / 4)  # a width of 10, plus ten times each miss
+
+    def test_interval_score_charges_ten_times_a_miss(self):
+        self.assertAlmostEqual(backtest.interval_score(95.0, 105.0, 100.0), 10.0)
+        self.assertAlmostEqual(backtest.interval_score(95.0, 105.0, 106.0), 20.0)
+        self.assertAlmostEqual(backtest.interval_score(95.0, 105.0, 93.0), 30.0)
+
+    def test_inside_by_year_for_one_range(self):
+        low, high = [95.0] * HORIZON, [105.0] * HORIZON
+        found = [range_forecast(low, high, [100.0] * HORIZON, date="2023-05-01"),
+                 range_forecast(low, high, [110.0] * HORIZON, date="2023-06-01"),
+                 range_forecast(low, high, [100.0] * HORIZON, date="2024-01-02"),
+                 range_forecast(low, high, [110.0] * HORIZON, date="2024-01-02", model="Other")]
+        self.assertEqual(backtest.inside_by_year(found, "R"), {2023: 0.5, 2024: 1.0})
+
+    def test_report_lists_each_range_and_year(self):
+        found = backtest.replay_ranges("X", series(np.linspace(10, 20, WINDOW + HORIZON + 10)))
+        by_year = {name: backtest.inside_by_year(found, name) for name in backtest.RANGES}
+        text = backtest.range_report(backtest.score_ranges(found), by_year)
+        for name in backtest.RANGES:
+            self.assertIn(name, text)
+        self.assertIn("2022", text)
+
+
+class Main(unittest.TestCase):
+    def run_main(self, closes, argv):
+        out = io.StringIO()
+        with mock.patch.object(backtest, "load_closes", return_value=closes), contextlib.redirect_stdout(out):
+            status = backtest.main(argv)
+        return status, out.getvalue()
+
+    def test_prints_every_report(self):
+        wiggly = series(from_returns(np.tile([0.012, -0.01, 0.004, -0.005], 60)))
+        status, text = self.run_main({"AAA": wiggly}, ["AAA", "--by-ticker"])
+        self.assertEqual(status, 0)
+        for expected in ["1 tickers", backtest.APP_MODEL, backtest.APP_RANGE, "Inside on day 7, by year", "AAA "]:
+            self.assertIn(expected, text)
+
+    def test_says_so_when_no_ticker_has_enough_prices(self):
+        status, text = self.run_main({"AAA": series([1.0, 2.0, 3.0])}, ["AAA"])
+        self.assertEqual(status, 1)
+        self.assertIn("enough prices", text)
 
 
 class Cache(unittest.TestCase):

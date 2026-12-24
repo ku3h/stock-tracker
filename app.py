@@ -1,7 +1,9 @@
 from flask import Flask, jsonify, request
-from model import get_stock_summary
+from werkzeug.exceptions import HTTPException
+from model import get_stock_summary, DataSourceError
 from dotenv import load_dotenv
 import difflib
+import json
 import os
 import re
 
@@ -69,6 +71,25 @@ def parse_ticker(raw):
         return None  # checked first: "ﬀ".upper() is "FF"
     ticker = raw.upper()
     return ticker if TICKER_PATTERN.fullmatch(ticker) else None
+
+
+@app.errorhandler(DataSourceError)
+def data_source_down(error):
+    """Yahoo Finance didn't answer, or answered with something yfinance couldn't read."""
+    app.logger.warning("Yahoo Finance request failed: %s", error)
+    return jsonify({"error": "Couldn't get prices from Yahoo Finance just now. Please try again in a minute."}), 502
+
+
+@app.errorhandler(Exception)
+def unexpected_error(error):
+    """Every answer is JSON, even an error nobody planned for, and none of them show the code's insides."""
+    if isinstance(error, HTTPException):  # a 404 or 405: keep its status and headers, answer in JSON
+        response = error.get_response()
+        response.data = json.dumps({"error": error.description})
+        response.content_type = "application/json"
+        return response
+    app.logger.exception("Unexpected error")
+    return jsonify({"error": "Something went wrong on our side. Please try again."}), 500
 
 
 @app.route("/stock", methods=["GET"])

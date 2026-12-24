@@ -15,15 +15,29 @@ load_dotenv()
 # Initialize the NewsAPI client with our API key
 newsapi = NewsApiClient(api_key=os.getenv("NEWS_API_KEY"))
 
+class DataSourceError(Exception):
+    """Yahoo Finance couldn't be reached, or answered with something yfinance couldn't read."""
+
+
 def get_stock_data(ticker):
     """
     Fetch the last 6 months of historical stock data
     for a given ticker symbol (e.g. AAPL, TSLA, GOOG, etc)
     """
-    stock = yf.Ticker(ticker)
-    df = stock.history(period = "6mo")
+    try:
+        stock = yf.Ticker(ticker)
+        df = stock.history(period = "6mo")
+    except Exception as error:
+        raise DataSourceError(str(error)) from error
 
     # If no data came back, the ticker is most likely invalid
+    if df is None or df.empty:
+        return None
+
+    # Yahoo leaves some prices blank (NaN). A day without a closing price can't be charted or fitted, and NaN
+    # isn't valid JSON, so that day is left out.
+    closes = pd.to_numeric(df["Close"], errors="coerce")
+    df = df[np.isfinite(closes) & (closes > 0)].copy()
     if df.empty:
         return None
 
@@ -174,6 +188,12 @@ def predict_range(df, coverage=0.80, days=7):
     return {"coverage": coverage, "daily_volatility_pct": round(100 * volatility, 2), "low": low, "high": high}
 
 
+def price(value):
+    """A price rounded to cents, or None where Yahoo left it blank."""
+    value = float(value)
+    return float(np.round(value, 2)) if math.isfinite(value) else None
+
+
 def get_stock_summary(ticker, company_name):
     """
     Main fuction which that combines fetching data and predicting prices.
@@ -199,9 +219,9 @@ def get_stock_summary(ticker, company_name):
     summary = {
         "ticker": ticker.upper(),
         "current_price": float(df["Close"].iloc[-1]),
-        "open_price": float(df["Open"].iloc[-1].round(2)),
-        "high_price": float(df["High"].iloc[-1].round(2)),
-        "low_price": float(df["Low"].iloc[-1].round(2)),
+        "open_price": price(df["Open"].iloc[-1]),
+        "high_price": price(df["High"].iloc[-1]),
+        "low_price": price(df["Low"].iloc[-1]),
         "7_day_predictions": predictions,
 
         # Low and high price for each of the next 7 closes: the real close should land inside 80% of the time

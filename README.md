@@ -118,3 +118,7 @@ the last 30 closes):
 
 The range reads: 8 times out of 10, Tesla's next close lands between $375.76 and $413.14, and its close a week later
 between $347.56 and $446.67. `daily_volatility_pct` is how far the price typically moves in a day, here about 3.7%.
+
+## License
+
+[MIT](LICENSE)

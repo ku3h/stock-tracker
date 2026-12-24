@@ -3,6 +3,7 @@ from model import get_stock_summary
 from dotenv import load_dotenv
 import difflib
 import os
+import re
 
 # Load environment variables from the .env file
 load_dotenv()
@@ -53,6 +54,23 @@ TICKER_INFO = {
 }
 
 
+# A Yahoo Finance symbol: letters and digits, with the . - = Yahoo uses for share classes, currencies and crypto
+# (BRK-B, EURUSD=X, BTC-USD), and a ^ in front for an index (^GSPC). Whatever arrives as a ticker goes into Yahoo's
+# URL and the news search, so nothing else gets through.
+TICKER_PATTERN = re.compile(r"\^?[A-Z0-9][A-Z0-9.=-]{0,14}")
+BAD_TICKER = ("That isn't a ticker symbol. Use 1 to 15 letters or digits, with . - = where the symbol has them "
+              "(BRK-B, EURUSD=X) and ^ in front for an index (^GSPC).")
+
+
+def parse_ticker(raw):
+    """The ticker in capitals, with spaces around it trimmed, or None if it can't be a ticker."""
+    raw = raw.strip(" ")
+    if not raw.isascii():
+        return None  # checked first: "ﬀ".upper() is "FF"
+    ticker = raw.upper()
+    return ticker if TICKER_PATTERN.fullmatch(ticker) else None
+
+
 @app.route("/stock", methods=["GET"])
 def get_stock():
     """
@@ -68,8 +86,10 @@ def get_stock():
     if not ticker:
         return jsonify({"error": "Please provide a ticker symbol e.g. ?ticker=AAPL"}), 400
 
-    # Convert to uppercase so aapl and AAPL both work
-    ticker = ticker.upper()
+    # Convert to uppercase so aapl and AAPL both work, and refuse anything that can't be a ticker
+    ticker = parse_ticker(ticker)
+    if ticker is None:
+        return jsonify({"error": BAD_TICKER}), 400
 
     # Look up company info — name for news search, description for the user
     ticker_data = TICKER_INFO.get(ticker)
@@ -123,10 +143,12 @@ def compare_stocks():
     if not ticker1 or not ticker2:
         return jsonify({"error": "Please provide two tickers e.g. ?ticker1=AAPL&ticker2=TSLA"}), 400
 
-    # Convert to uppercase so aapl and AAPL both work
-    ticker1 = ticker1.upper()
-    ticker2 = ticker2.upper()
-    
+    # Convert to uppercase so aapl and AAPL both work, and refuse anything that can't be a ticker
+    ticker1 = parse_ticker(ticker1)
+    ticker2 = parse_ticker(ticker2)
+    if ticker1 is None or ticker2 is None:
+        return jsonify({"error": BAD_TICKER}), 400
+
     # Get company names for both tickers (an unlisted ticker is searched by its symbol)
     company1 = TICKER_INFO.get(ticker1, {}).get("company", ticker1)
     company2 = TICKER_INFO.get(ticker2, {}).get("company", ticker2)

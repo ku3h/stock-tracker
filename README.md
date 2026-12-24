@@ -87,12 +87,24 @@ The tests swap out Yahoo Finance and NewsAPI, so they run without the network or
 python3 -m unittest discover -s tests
 ```
 
+55 tests. `tests/test_hostile.py` sends what the API shouldn't take, and has Yahoo send back what it sometimes
+does: tickers that try to change Yahoo's URL (`../`, `?`, `&`), 5,000-character and non-ASCII tickers, prices left
+blank (NaN), and Yahoo not answering at all. It checks every answer is valid JSON, NaN included, which Python would
+otherwise write and browsers reject.
+
 ## Endpoints
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/stock?ticker=AAPL` | Get stock data, a 7-day price range and prediction, and news sentiment |
 | GET | `/stock/compare?ticker1=AAPL&ticker2=TSLA` | Compare two stocks side by side |
 | GET | `/stock/tickers` | See all supported tickers with descriptions |
+
+- **Tickers** are 1 to 15 letters or digits, with `.` `-` `=` where the symbol has them (`BRK-B`, `EURUSD=X`) and
+  `^` in front for an index (`^GSPC`). Anything else gets a 400 before it reaches Yahoo or the news search.
+- **Blank prices:** a day Yahoo left without a closing price is skipped; an open, high or low it left blank comes
+  back as `null`.
+- **Errors** are JSON too: 400 for a bad request, 404 for a ticker with no data, 502 when Yahoo Finance can't be
+  reached, and 500, without details, for anything else. The details go to the server's log.
 
 ## Example Response
 Tesla on 23 December 2026, shortened (the full response also has the day's open, high and low, more headlines and
